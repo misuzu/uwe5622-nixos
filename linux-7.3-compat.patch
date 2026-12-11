@@ -1,0 +1,587 @@
+diff --git a/compat.h b/compat.h
+index effc60d..fdebdd5 100644
+--- a/compat.h
++++ b/compat.h
+@@ -229,4 +229,47 @@ typedef size_t wcn_tty_write_len;
+ #define wcn_cfg80211_roc_addr_param
+ #endif
+ 
++/*
++ * 7.3 made cfg80211 allocate the remain_on_channel() and mgmt_tx() cookies
++ * itself and pass them to the driver by value.
++ */
++#define WCN_CFG80211_COOKIE_BY_VALUE \
++	(LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0))
++
++#if WCN_CFG80211_COOKIE_BY_VALUE
++#define wcn_cfg80211_cookie_t		u64
++#define wcn_cfg80211_set_cookie(cookie, ck, index) ((ck) = (cookie))
++#else
++#define wcn_cfg80211_cookie_t		u64 *
++#define wcn_cfg80211_set_cookie(cookie, ck, index) \
++	(*(cookie) = (ck) = ++(index))
++#endif
++
++/* ---- filp_open() ------------------------------------------------------- */
++/*
++ * Since 7.3, kthreads no longer share fs_struct with init: their root is
++ * the initial rootfs, so absolute paths such as /lib/firmware fail to
++ * resolve.  Open files relative to init's root, as kernel_read_file() does.
++ * Ported from armbian/uwe5622 41d41ff.
++ */
++#include <linux/fs.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++#include <linux/fs_struct.h>
++#endif
++
++static inline struct file *wcn_filp_open(const char *name, int flags,
++					 umode_t mode)
++{
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++	struct file *file;
++
++	scoped_with_init_fs()
++		file = filp_open(name, flags, mode);
++
++	return file;
++#else
++	return filp_open(name, flags, mode);
++#endif
++}
++
+ #endif /* __UWE5622_COMPAT_H */
+diff --git a/tty-sdio/woble.c b/tty-sdio/woble.c
+index 578108e..bc8b8dd 100644
+--- a/tty-sdio/woble.c
++++ b/tty-sdio/woble.c
+@@ -24,6 +24,7 @@
+ #include "tty.h"
+ #include "alignment/sitm.h"
+ #include <marlin_platform.h>
++#include "compat.h"
+ 
+ #define CMD_TIMEOUT 5000
+ #define MAX_WAKE_DEVICE_MAX_NUM 36
+@@ -129,7 +130,7 @@ int mtty_bt_read_conf(void)
+ 	loff_t file_size = 0;
+ 	loff_t file_offset = 0;
+ 	memset(bt_wake_dev_db, 0, sizeof(mtty_bt_wake_t) * MAX_WAKE_DEVICE_MAX_NUM);
+-	bt_conf_fp = filp_open(CONFIG_FILE_PATH, O_RDONLY, 0);
++	bt_conf_fp = wcn_filp_open(CONFIG_FILE_PATH, O_RDONLY, 0);
+ 	if (IS_ERR(bt_conf_fp)) {
+ 		pr_info("%s open file %s error %ld \n",
+ 				__func__, CONFIG_FILE_PATH, PTR_ERR(bt_conf_fp));
+diff --git a/unisocwcn/boot/wcn_integrate_boot.c b/unisocwcn/boot/wcn_integrate_boot.c
+index 9f71338..d0a5260 100644
+--- a/unisocwcn/boot/wcn_integrate_boot.c
++++ b/unisocwcn/boot/wcn_integrate_boot.c
+@@ -18,6 +18,7 @@
+ #include "wcn_glb_reg.h"
+ #include "wcn_gnss.h"
+ #include "wcn_procfs.h"
++#include "compat.h"
+ 
+ 
+ static struct mutex marlin_lock;
+@@ -289,7 +290,7 @@ static int wcn_load_firmware_img(struct wcn_device *wcn_dev,
+ 
+ 	/* try to open file */
+ 	for (i = 1; i <= WCN_OPEN_MAX_CNT; i++) {
+-		file = filp_open(path, O_RDONLY, 0);
++		file = wcn_filp_open(path, O_RDONLY, 0);
+ 		if (IS_ERR(file)) {
+ 			WCN_ERR("try open file %s,count_num:%d, file=%p\n",
+ 				path, i, file);
+diff --git a/unisocwcn/platform/gnss/gnss_dump.c b/unisocwcn/platform/gnss/gnss_dump.c
+index 48da714..95ffebd 100644
+--- a/unisocwcn/platform/gnss/gnss_dump.c
++++ b/unisocwcn/platform/gnss/gnss_dump.c
+@@ -33,6 +33,7 @@
+ #include "mdbg_type.h"
+ #include "wcn_glb.h"
+ #include "wcn_glb_reg.h"
++#include "compat.h"
+ 
+ #define GNSSDUMP_INFO(format, arg...) pr_info("gnss_dump: " format, ## arg)
+ #define GNSSDUMP_ERR(format, arg...) pr_err("gnss_dump: " format, ## arg)
+@@ -121,7 +122,7 @@ static int wcn_chmod(char *path, char *mode)
+ 
+ static int gnss_creat_gnss_dump_file(void)
+ {
+-	gnss_dump_file = filp_open(GNSS_MEMDUMP_PATH,
++	gnss_dump_file = wcn_filp_open(GNSS_MEMDUMP_PATH,
+ 		O_RDWR | O_CREAT | O_TRUNC, 0666);
+ 	GNSSDUMP_INFO("gnss_creat_gnss_dump_file entry\n");
+ 	if (IS_ERR(gnss_dump_file)) {
+@@ -224,7 +225,7 @@ static int gnss_dump_cp_register_data(u32 addr, u32 len)
+ 	}
+ 
+ 	if (IS_ERR(gnss_dump_file)) {
+-		gnss_dump_file = filp_open(GNSS_MEMDUMP_PATH,
++		gnss_dump_file = wcn_filp_open(GNSS_MEMDUMP_PATH,
+ 			O_RDWR | O_CREAT | O_APPEND, 0666);
+ 		if (IS_ERR(gnss_dump_file)) {
+ 			GNSSDUMP_ERR("%s  open file mem error\n", __func__);
+@@ -284,7 +285,7 @@ static int gnss_dump_ap_register(void)
+ 
+ 	GNSSDUMP_INFO("%s ap reg data\n", __func__);
+ 	if (IS_ERR(gnss_dump_file)) {
+-		gnss_dump_file = filp_open(GNSS_MEMDUMP_PATH,
++		gnss_dump_file = wcn_filp_open(GNSS_MEMDUMP_PATH,
+ 			O_RDWR | O_CREAT | O_APPEND, 0666);
+ 		if (IS_ERR(gnss_dump_file)) {
+ 			GNSSDUMP_ERR("%s open file mem error\n", __func__);
+@@ -394,7 +395,7 @@ static int gnss_dump_share_memory(u32 len)
+ 	}
+ 
+ 	if (IS_ERR(gnss_dump_file)) {
+-		gnss_dump_file = filp_open(GNSS_MEMDUMP_PATH,
++		gnss_dump_file = wcn_filp_open(GNSS_MEMDUMP_PATH,
+ 			O_RDWR | O_CREAT | O_APPEND, 0666);
+ 		if (IS_ERR(gnss_dump_file)) {
+ 			GNSSDUMP_ERR("%s open file mem error\n", __func__);
+@@ -481,7 +482,7 @@ static int gnss_ext_dump_data(unsigned int start_addr, int len)
+ 	}
+ 
+ 	if (IS_ERR(gnss_dump_file)) {
+-		gnss_dump_file = filp_open(GNSS_MEMDUMP_PATH,
++		gnss_dump_file = wcn_filp_open(GNSS_MEMDUMP_PATH,
+ 			O_RDWR | O_CREAT | O_APPEND, 0666);
+ 		if (IS_ERR(gnss_dump_file)) {
+ 			GNSSDUMP_ERR("%s  open file mem error\n", __func__);
+diff --git a/unisocwcn/platform/pcie_boot.c b/unisocwcn/platform/pcie_boot.c
+index 9ce23ad..91457c4 100644
+--- a/unisocwcn/platform/pcie_boot.c
++++ b/unisocwcn/platform/pcie_boot.c
+@@ -20,6 +20,7 @@
+ #include "pcie_boot.h"
+ #include "pcie_dbg.h"
+ #include "wcn_log.h"
++#include "compat.h"
+ 
+ #define FIRMWARE_PATH "/bin/wcnmodem.bin"
+ #define FIRMWARE_SIZE_MAX 0xf0c00
+@@ -34,7 +35,7 @@ static char *load_firmware_data(int size)
+ 	loff_t pos = 0;
+ 
+ 	PCIE_INFO("%s enter,size=0X%x", __func__, size);
+-	file = filp_open(FIRMWARE_PATH, O_RDONLY, 0);
++	file = wcn_filp_open(FIRMWARE_PATH, O_RDONLY, 0);
+ 
+ 	if (IS_ERR(file)) {
+ 		PCIE_INFO("firmware open fail %d", IS_ERR(file));
+diff --git a/unisocwcn/platform/rdc_debug.c b/unisocwcn/platform/rdc_debug.c
+index 1343cb9..539b7a0 100644
+--- a/unisocwcn/platform/rdc_debug.c
++++ b/unisocwcn/platform/rdc_debug.c
+@@ -8,6 +8,7 @@
+ #include "mdbg_type.h"
+ #include "rdc_debug.h"
+ #include "wcn_txrx.h"
++#include "compat.h"
+ 
+ #define WCN_DEBUG_RETRY_TIMES	1
+ #define WCN_DEBUG_MAX_PATH_LEN	110
+@@ -74,7 +75,7 @@ static int wcn_mkdir(char *path)
+ 	struct file *fp;
+ 
+ 	/* check if the new dir is created. */
+-	fp = filp_open(path, O_DIRECTORY, 0644);
++	fp = wcn_filp_open(path, O_DIRECTORY, 0644);
+ 	if (IS_ERR(fp)) {
+ 		WCN_INFO("open %s error!\n", path);
+ 		return -1;
+@@ -101,7 +102,7 @@ static int wcn_find_cp2_file_num(char *path, loff_t *pos)
+ 	if (wcn_cp2_log_cover_old) {
+ 		for (i = 0; i < wcn_cp2_file_max_num; i++) {
+ 			sprintf(wcn_cp2_file_path, path, i);
+-			fp_size = filp_open(wcn_cp2_file_path, O_RDONLY, 0);
++			fp_size = wcn_filp_open(wcn_cp2_file_path, O_RDONLY, 0);
+ 			if (IS_ERR(fp_size)) {
+ 				WCN_INFO("%s: Error, config file not found. want config file:%s \n",
+ 					__func__, wcn_cp2_file_path);
+@@ -129,7 +130,7 @@ static int wcn_find_cp2_file_num(char *path, loff_t *pos)
+ 				sprintf(wcn_cp2_file_path, path, 0);
+ 				WCN_INFO("%s: empty:%s\n", __func__,
+ 					wcn_cp2_file_path);
+-				filp = filp_open(wcn_cp2_file_path,
++				filp = wcn_filp_open(wcn_cp2_file_path,
+ 					O_CREAT | O_RDWR | O_TRUNC, 0644);
+ 				if (IS_ERR(filp))
+ 					WCN_INFO("%s: can not empty:%s\n",
+@@ -156,7 +157,7 @@ static int wcn_find_cp2_file_num(char *path, loff_t *pos)
+ 		num = 0;
+ 		*pos = 0;
+ 		sprintf(wcn_cp2_file_path, path, 0);
+-		fp = filp_open(wcn_cp2_file_path,
++		fp = wcn_filp_open(wcn_cp2_file_path,
+ 			O_CREAT | O_RDWR | O_TRUNC, 0644);
+ 		if (IS_ERR(fp)) {
+ 			WCN_INFO("%s :%s file is not exit\n",
+@@ -182,7 +183,7 @@ int log_rx_callback(void *addr, unsigned int len)
+ 		return 0;
+ 
+ retry:
+-	filp = filp_open(wcn_cp2_log_path, O_CREAT | O_RDWR | O_APPEND, 0644);
++	filp = wcn_filp_open(wcn_cp2_log_path, O_CREAT | O_RDWR | O_APPEND, 0644);
+ 	if (IS_ERR(filp)) {
+ 		if (retry > 0)
+ 			WCN_ERR("%s open %s error no.%ld retry:%d\n", __func__,
+@@ -243,7 +244,7 @@ retry:
+ 
+ 		WCN_INFO("%s cp2 log file is %s\n", __func__,
+ 			 wcn_cp2_log_path);
+-		filp = filp_open(wcn_cp2_log_path,
++		filp = wcn_filp_open(wcn_cp2_log_path,
+ 				 O_CREAT | O_RDWR | O_TRUNC, 0644);
+ 		if (IS_ERR(filp)) {
+ 			WCN_ERR("%s open wcn log file error no. %d\n",
+@@ -283,10 +284,10 @@ int dumpmem_rx_callback(void *addr, unsigned int len)
+ 
+ retry:
+ 	if (first_time_open)
+-		filp = filp_open(wcn_cp2_mem_path,
++		filp = wcn_filp_open(wcn_cp2_mem_path,
+ 			O_CREAT | O_RDWR | O_TRUNC, 0644);
+ 	else
+-		filp = filp_open(wcn_cp2_mem_path,
++		filp = wcn_filp_open(wcn_cp2_mem_path,
+ 			O_CREAT | O_RDWR | O_APPEND, 0644);
+ 	if (IS_ERR(filp)) {
+ 		if (retry > 0)
+@@ -397,7 +398,7 @@ int wcn_set_log_file_path(char *path, unsigned int path_len)
+ 		wcn_cp2_mem_path_user_tmp, wcn_cp2_mem_num_user);
+ 
+ 	//check if the new path is valid.
+-	filp = filp_open(wcn_cp2_log_path_user,
++	filp = wcn_filp_open(wcn_cp2_log_path_user,
+ 		O_CREAT | O_RDWR | O_APPEND, 0644);
+ 	if (IS_ERR(filp)) {
+ 		WCN_ERR("new path [%s] is invalid %d\n", wcn_cp2_log_path_user,
+@@ -444,7 +445,7 @@ static void wcn_config_log_file(void)
+ 	int index = 0;
+ 
+ 	for (index = 0; index < WCN_DEBUG_CFG_MAX_PATH_NUM; index++) {
+-		fp_size = filp_open(wcn_cp2_config_path[index], O_RDONLY, 0);
++		fp_size = wcn_filp_open(wcn_cp2_config_path[index], O_RDONLY, 0);
+ 		if (IS_ERR(fp_size)) {
+ 			WCN_INFO("%s: Error, config file not found. want config file:%s \n",
+ 				__func__, wcn_cp2_config_path[index]);
+@@ -470,7 +471,7 @@ static void wcn_config_log_file(void)
+ 	}
+ 	buf_end = buf + config_size;
+ 
+-	filp = filp_open(wcn_cp2_config_path[index], O_RDONLY, 0);
++	filp = wcn_filp_open(wcn_cp2_config_path[index], O_RDONLY, 0);
+ 	if (IS_ERR(filp)) {
+ 		WCN_ERR("%s: can not open log config file:%s\n",
+ 			__func__, wcn_cp2_config_path[index]);
+diff --git a/unisocwcn/platform/rf/rf.c b/unisocwcn/platform/rf/rf.c
+index bfaff8a..2cb6a02 100644
+--- a/unisocwcn/platform/rf/rf.c
++++ b/unisocwcn/platform/rf/rf.c
+@@ -21,6 +21,7 @@
+ #include <marlin_platform.h>
+ #include "rf.h"
+ #include "wcn_integrate.h"
++#include "compat.h"
+ 
+ #define SYSTEM_WIFI_CONFIG_FILE "/lib/firmware/connectivity_configure.ini"
+ #define SYSTEM_WIFI_CALI_FILE "/lib/firmware/connectivity_calibration.ini"
+@@ -590,7 +591,7 @@ static int wifi_nvm_parse(const char *path, const int type, void *p_data)
+ 
+ 	pr_info("%s()...\n", __func__);
+ 
+-	file = filp_open(path, O_RDONLY, 0);
++	file = wcn_filp_open(path, O_RDONLY, 0);
+ 	if (IS_ERR(file)) {
+ 		pr_err("open file %s error\n", path);
+ 		return -1;
+@@ -646,7 +647,7 @@ int get_connectivity_config_param(struct wifi_config_t *p)
+ 		struct file *file;
+ 
+ 		path = VENDOR_WIFI_CONFIG_AD_FILE;
+-		file = filp_open(path, O_RDONLY, 0);
++		file = wcn_filp_open(path, O_RDONLY, 0);
+ 		if (IS_ERR(file)) {
+ 			pr_err("open file %s error,try vendor/etc\n", path);
+ 			path = VENDOR_WIFI_CONFIG_FILE;
+@@ -682,7 +683,7 @@ int get_connectivity_cali_param(struct wifi_cali_t *p)
+ 		struct file *file;
+ 
+ 		path = VENDOR_WIFI_CALI_AD_FILE;
+-		file = filp_open(path, O_RDONLY, 0);
++		file = wcn_filp_open(path, O_RDONLY, 0);
+ 		if (IS_ERR(file)) {
+ 			pr_err("open file %s error,try vendor/etc\n", path);
+ 			path = VENDOR_WIFI_CALI_FILE;
+@@ -726,7 +727,7 @@ static void cali_save_file(char *path, struct wifi_cali_t *p)
+ 	int i, j;
+ 
+ 
+-	fp = filp_open(path, O_RDWR | O_CREAT | O_TRUNC, 0771);
++	fp = wcn_filp_open(path, O_RDWR | O_CREAT | O_TRUNC, 0771);
+ 	if (IS_ERR_OR_NULL(fp)) {
+ 		pr_err("%s(), open error!\n", __func__);
+ 		return;
+diff --git a/unisocwcn/platform/wcn_boot.c b/unisocwcn/platform/wcn_boot.c
+index 0f07b9a..54997a1 100644
+--- a/unisocwcn/platform/wcn_boot.c
++++ b/unisocwcn/platform/wcn_boot.c
+@@ -576,7 +576,7 @@ static int marlin_find_sdio_device_id(unsigned char *path)
+ 
+ 	sprintf(sdio_id_path, path);
+ 	for (i = 0; i < open_cnt; i++) {
+-		filp = filp_open(sdio_id_path, O_RDONLY, 0644);
++		filp = wcn_filp_open(sdio_id_path, O_RDONLY, 0644);
+ 		if (IS_ERR(filp))
+ 			msleep(100);
+ 		else
+@@ -678,7 +678,7 @@ static int marlin_tsx_cali_data_read(struct tsx_data *p_tsx_data)
+ 	loff_t offset = 0;
+ 	char *pdata;
+ 
+-	file = filp_open(WCN_AFC_CALI_PATH, O_RDONLY, 0);
++	file = wcn_filp_open(WCN_AFC_CALI_PATH, O_RDONLY, 0);
+ 	if (IS_ERR(file)) {
+ 		WCN_ERR("open file error\n");
+ 		return -1;
+diff --git a/unisocwcn/platform/wcn_parn_parser.c b/unisocwcn/platform/wcn_parn_parser.c
+index 7957f93..157372f 100644
+--- a/unisocwcn/platform/wcn_parn_parser.c
++++ b/unisocwcn/platform/wcn_parn_parser.c
+@@ -97,7 +97,7 @@ static int load_fstab_conf(const char *p_path, char *WCN_PATH)
+ 	p = line;
+ 	WCN_INFO("Attempt to load conf from %s\n", p_path);
+ 
+-	p_file = filp_open(p_path, O_RDONLY, 0);
++	p_file = wcn_filp_open(p_path, O_RDONLY, 0);
+ 	if (IS_ERR(p_file)) {
+ 		WCN_ERR("open file %s error not find\n",
+ 			p_path);
+@@ -178,7 +178,7 @@ int parse_firmware_path(char *firmware_path)
+ 	for (loop = 0; loop < FSTAB_PATH_NUM; loop++) {
+ 		file1 = NULL;
+ 		WCN_DEBUG("dir:%s: loop:%d\n", fstab_dir[loop], loop);
+-		file1 = filp_open(fstab_dir[loop], O_DIRECTORY, 0);
++		file1 = wcn_filp_open(fstab_dir[loop], O_DIRECTORY, 0);
+ 		if (IS_ERR(file1)) {
+ 			WCN_ERR("%s open error:%d\n",
+ 				fstab_dir[loop], (int)IS_ERR(file1));
+diff --git a/unisocwcn/sdio/sdiohal_ctl.c b/unisocwcn/sdio/sdiohal_ctl.c
+index 3597976..60ca546 100644
+--- a/unisocwcn/sdio/sdiohal_ctl.c
++++ b/unisocwcn/sdio/sdiohal_ctl.c
+@@ -613,7 +613,7 @@ static char *sdiohal_firmware_data(unsigned long int imag_size)
+ 	loff_t pos = 0;
+ 
+ 	sdiohal_info("%s entry\n", __func__);
+-	file = filp_open(FIRMWARE_PATH, O_RDONLY, 0);
++	file = wcn_filp_open(FIRMWARE_PATH, O_RDONLY, 0);
+ 	if (IS_ERR(file)) {
+ 		sdiohal_err("%s open file %s error\n",
+ 			    FIRMWARE_PATH, __func__);
+diff --git a/unisocwcn/usb/wcn_usb.c b/unisocwcn/usb/wcn_usb.c
+index 0890665..ee42687 100644
+--- a/unisocwcn/usb/wcn_usb.c
++++ b/unisocwcn/usb/wcn_usb.c
+@@ -6,6 +6,7 @@
+ #include <linux/proc_fs.h>
+ #include "wcn_glb.h"
+ #include "../sdio/sdiohal.h"
++#include "compat.h"
+ 
+ #ifdef CONFIG_USB_EHCI_HCD
+ #include <linux/vmalloc.h>
+@@ -376,7 +377,7 @@ static int wcn_print_async(void)
+ 	static char ehci_async_path[128] =
+ 			"/sys/kernel/debug/usb/ehci/f9890000.ehci/async";
+ 
+-	filp = filp_open(ehci_async_path, O_RDONLY, 0644);
++	filp = wcn_filp_open(ehci_async_path, O_RDONLY, 0644);
+ 	if (IS_ERR(filp))
+ 		wcn_usb_err("%s open %s error no:%ld\n",
+ 			    __func__, ehci_async_path, PTR_ERR(filp));
+@@ -397,7 +398,7 @@ static int wcn_print_periodic(void)
+ 	static char ehci_periodic_path[128] =
+ 			"/sys/kernel/debug/usb/ehci/f9890000.ehci/periodic";
+ 
+-	filp = filp_open(ehci_periodic_path, O_RDONLY, 0644);
++	filp = wcn_filp_open(ehci_periodic_path, O_RDONLY, 0644);
+ 	if (IS_ERR(filp))
+ 		wcn_usb_err("%s open %s error no:%ld\n",
+ 			    __func__, ehci_periodic_path, PTR_ERR(filp));
+diff --git a/unisocwifi/cfg80211.c b/unisocwifi/cfg80211.c
+index a5300c7..ea1a7d7 100644
+--- a/unisocwifi/cfg80211.c
++++ b/unisocwifi/cfg80211.c
+@@ -2657,25 +2657,28 @@ void sprdwl_cfg80211_dump_frame_prot_info(int send, int freq,
+ static int sprdwl_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 						 struct wireless_dev *wdev,
+ 						 struct ieee80211_channel *chan,
+-						 unsigned int duration, u64 *cookie
++						 unsigned int duration,
++						 wcn_cfg80211_cookie_t cookie
+ 						 wcn_cfg80211_roc_addr_param)
+ {
+ 	struct sprdwl_vif *vif = container_of(wdev, struct sprdwl_vif, wdev);
+ 	enum nl80211_channel_type channel_type = 0;
+-	static u64 remain_index;
++	static u64 remain_index __maybe_unused;
++	u64 ck;
+ 	int ret;
+ 
+-	*cookie = vif->listen_cookie = ++remain_index;
++	wcn_cfg80211_set_cookie(cookie, ck, remain_index);
++	vif->listen_cookie = ck;
+ 	wl_ndev_log(L_DBG, wdev->netdev, "%s %d for %dms, cookie %lld\n",
+-			__func__, chan->center_freq, duration, *cookie);
++			__func__, chan->center_freq, duration, ck);
+ 	memcpy(&vif->listen_channel, chan, sizeof(struct ieee80211_channel));
+ 
+ 	ret = sprdwl_remain_chan(vif->priv, vif->ctx_id, chan,
+-				 channel_type, duration, cookie);
++				 channel_type, duration, &ck);
+ 	if (ret)
+ 		return ret;
+ 
+-	cfg80211_ready_on_channel(wdev, *cookie, chan, duration, GFP_KERNEL);
++	cfg80211_ready_on_channel(wdev, ck, chan, duration, GFP_KERNEL);
+ 
+ 	return 0;
+ }
+@@ -2695,7 +2698,7 @@ static int sprdwl_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
+ static int sprdwl_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 				   struct wireless_dev *wdev,
+ 				   struct cfg80211_mgmt_tx_params *params,
+-				   u64 *cookie)
++				   wcn_cfg80211_cookie_t cookie)
+ #else
+ static int sprdwl_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 				   struct wireless_dev *wdev,
+@@ -2712,11 +2715,12 @@ static int sprdwl_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 	unsigned int wait = params->wait;
+ 	bool dont_wait_for_ack = params->dont_wait_for_ack;
+ #endif
+-	static u64 mgmt_index;
++	static u64 mgmt_index __maybe_unused;
++	u64 ck;
+ 	int ret = 0;
+ 
+-	*cookie = ++mgmt_index;
+-	wl_ndev_log(L_DBG, wdev->netdev, "%s cookie %lld\n", __func__, *cookie);
++	wcn_cfg80211_set_cookie(cookie, ck, mgmt_index);
++	wl_ndev_log(L_DBG, wdev->netdev, "%s cookie %lld\n", __func__, ck);
+ 
+ 	sprdwl_cfg80211_dump_frame_prot_info(1, chan->center_freq, buf, len);
+ 	/* send tx mgmt */
+@@ -2724,10 +2728,10 @@ static int sprdwl_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 		ret = sprdwl_tx_mgmt(vif->priv, vif->ctx_id,
+ 					 ieee80211_frequency_to_channel
+ 					 (chan->center_freq), dont_wait_for_ack,
+-					 wait, cookie, buf, len);
++					 wait, &ck, buf, len);
+ 		if (ret)
+ 			if (!dont_wait_for_ack)
+-				cfg80211_mgmt_tx_status(wdev, *cookie, buf, len,
++				cfg80211_mgmt_tx_status(wdev, ck, buf, len,
+ 							0, GFP_KERNEL);
+ 	}
+ 
+diff --git a/unisocwifi/dbg_ini_util.c b/unisocwifi/dbg_ini_util.c
+index 264e9f7..fa9b949 100644
+--- a/unisocwifi/dbg_ini_util.c
++++ b/unisocwifi/dbg_ini_util.c
+@@ -7,6 +7,7 @@
+ #include "wl_core.h"
+ #include "dbg_ini_util.h"
+ #include "sprdwl.h"
++#include "compat.h"
+ 
+ #define LOAD_BUF_SIZE 1024
+ #define MAX_PATH_NUM  3
+@@ -24,7 +25,7 @@ static int dbg_load_ini_resource(char *path[], char *buf, int size)
+ 	struct file *filp = (struct file *)-ENOENT;
+ 
+ 	for (index = 0; index < MAX_PATH_NUM; index++) {
+-		filp = filp_open(path[index], O_RDONLY, S_IRUSR);
++		filp = wcn_filp_open(path[index], O_RDONLY, S_IRUSR);
+ 		if (!IS_ERR(filp)) {
+ 			pr_info("find wifi_dbg.ini file in %s\n", path[index]);
+ 			break;
+diff --git a/unisocwifi/npi.c b/unisocwifi/npi.c
+index 5eb8477..07b475f 100644
+--- a/unisocwifi/npi.c
++++ b/unisocwifi/npi.c
+@@ -42,7 +42,7 @@ static int sprdwl_get_flag(void)
+ 	char file_data[2];
+ 	unsigned long long tmp;
+ 
+-	fp = filp_open(SPRDWL_PSM_PATH, O_RDONLY, 0);
++	fp = wcn_filp_open(SPRDWL_PSM_PATH, O_RDONLY, 0);
+ 	if (IS_ERR(fp)) {
+ 		wl_err("open file:%s failed\n", SPRDWL_PSM_PATH);
+ 		return PTR_ERR(fp);
+diff --git a/unisocwifi/rf_marlin3.c b/unisocwifi/rf_marlin3.c
+index ca307f1..476dece 100644
+--- a/unisocwifi/rf_marlin3.c
++++ b/unisocwifi/rf_marlin3.c
+@@ -17,6 +17,7 @@
+ #include <marlin_platform.h>
+ 
+ #include "sprdwl.h"
++#include "compat.h"
+ 
+ #ifdef CUSTOMIZE_WIFI_CFG_PATH
+ #define WIFI_BOARD_CFG_PATH CUSTOMIZE_WIFI_CFG_PATH
+@@ -412,7 +413,7 @@ static int wifi_nvm_parse(const char *path, void *p_data)
+ #endif
+ 	int ret = 0;
+ 
+-	file = filp_open(path, O_RDONLY, 0);
++	file = wcn_filp_open(path, O_RDONLY, 0);
+ 	if (IS_ERR(file)) {
+ 		pr_err("open file %s error\n", path);
+ 		return -1;
+diff --git a/unisocwifi/rx_msg.c b/unisocwifi/rx_msg.c
+index 63cabd4..0b584d4 100644
+--- a/unisocwifi/rx_msg.c
++++ b/unisocwifi/rx_msg.c
+@@ -26,6 +26,7 @@
+ #include <net/ip6_checksum.h>
+ #include "debug.h"
+ #include "tcp_ack.h"
++#include "compat.h"
+ 
+ #ifdef RX_HW_CSUM
+ static bool mh_ipv6_ext_hdr(unsigned char nexthdr)
+@@ -392,7 +393,7 @@ int sprdwl_pkt_log_save(struct sprdwl_intf *intf, void *data)
+ 	/*for pkt log txt line number and write pkt log into file*/
+ 	char temphdr[6], tempdata[3];
+ 
+-	intf->pfile = filp_open(
++	intf->pfile = wcn_filp_open(
+ 					"storage/sdcard0/Download/sprdwl_pkt_log.txt",
+ 					O_CREAT | O_RDWR, 0);
+ 	if (IS_ERR(intf->pfile)) {
+diff --git a/unisocwifi/softap_hook.c b/unisocwifi/softap_hook.c
+index 4a859e7..a5e5582 100644
+--- a/unisocwifi/softap_hook.c
++++ b/unisocwifi/softap_hook.c
+@@ -6,6 +6,7 @@
+ 
+ #include "sprdwl.h"
+ #include "wl_core.h"
++#include "compat.h"
+ #define SOFTAP_INI_PATH "/data/misc/wifi/softap.ini"
+ 
+ static bool is_valid_channel(struct wiphy *wiphy, int chn)
+@@ -43,7 +44,7 @@ static int sprdwl_get_softap_chan(u8 *path)
+ 	if (path == NULL)
+ 		return -EINVAL;
+ 
+-	fp = filp_open(path, O_RDONLY, 0);
++	fp = wcn_filp_open(path, O_RDONLY, 0);
+ 	if (IS_ERR(fp)) {
+ 		wl_err("Open file: %s failed(%ld)\n", path, PTR_ERR(fp));
+ 		return -EINVAL;

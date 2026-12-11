@@ -15,7 +15,18 @@ imports = [
 
 ## Does this actually work?
 
-Yes! Only on OrangePi Zero3 for now though and only on kernel 6.18 (LTS). Tested on nixos-unstable.
+Yes! Only on OrangePi Zero3 for now though. Tested on nixos-unstable with
+kernels 6.18 (LTS) and 7.3. The package is marked broken on other kernels:
+older ones don't build, and 7.4+ is untested.
+
+On top of upstream uwe5622-ng, `package.nix` applies:
+
+- `disable_powersave` module option (from armbian/uwe5622).
+- `linux-7.3-compat.patch`: kernel 7.3 support (cfg80211 cookies passed by
+  value; firmware files opened via init's root from kthreads, ported from
+  armbian/uwe5622).
+- `armbian-connect-roam-state.patch`: port of the armbian/uwe5622 connect/roam
+  state fixes, so the driver no longer gets stuck in CONNECTING after a roam.
 
 ## Related projects
 
