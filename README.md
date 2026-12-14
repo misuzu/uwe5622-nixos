@@ -1,4 +1,4 @@
-# uwe5622-ng kernel module for NixOS
+# uwe5622 kernel module for NixOS
 
 ## Usage
 
@@ -16,20 +16,15 @@ imports = [
 ## Does this actually work?
 
 Yes! Only on OrangePi Zero3 for now though. Tested on nixos-unstable with
-kernels 6.18 (LTS) and 7.3. The package is marked broken on other kernels:
-older ones don't build, and 7.4+ is untested.
+kernels 6.18 (LTS) and 7.3.
 
-On top of upstream uwe5622-ng, `package.nix` applies:
-
-- `disable_powersave` module option (from armbian/uwe5622).
-- `linux-7.3-compat.patch`: kernel 7.3 support (cfg80211 cookies passed by
-  value; firmware files opened via init's root from kthreads, ported from
-  armbian/uwe5622).
-- `armbian-connect-roam-state.patch`: port of the armbian/uwe5622 connect/roam
-  state fixes, so the driver no longer gets stuck in CONNECTING after a roam.
+The driver is [armbian/uwe5622](https://github.com/armbian/uwe5622), built
+as out-of-tree modules against the stock NixOS kernel (no Armbian kernel
+patches needed). It builds on kernels 6.12 through 7.3 (6.12 is build-tested
+only); the package is marked broken on other kernels.
 
 ## Related projects
 
-- [`uwe5622`](https://github.com/armbian/uwe5622): AW859A / UWE5622 Linux driver.
-- [`uwe5622-ng`](https://github.com/LinuxMint-User/uwe5622-ng): AW859A / UWE5622 Linux driver (used here).
+- [`uwe5622`](https://github.com/armbian/uwe5622): AW859A / UWE5622 Linux driver (used here).
+- [`uwe5622-ng`](https://github.com/LinuxMint-User/uwe5622-ng): AW859A / UWE5622 Linux driver.
 - [`orangepi-zero-3-dtb-neo`](https://github.com/LinuxMint-User/orangepi-zero-3-dtb-neo): Board device tree for Orange Pi Zero 3 (Allwinner H618): additive patch on top of the mainline DTS, plus a frozen self-contained DTS.
