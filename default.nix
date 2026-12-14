@@ -27,7 +27,6 @@
 
   networking.networkmanager.wifi = {
     backend = "wpa_supplicant";
-    macAddress = "stable";
     scanRandMacAddress = false;
   };
 }
